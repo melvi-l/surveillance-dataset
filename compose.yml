@@ -1,0 +1,11 @@
+services:
+  api:
+    build: .
+    container_name: camerapp-api
+    restart: unless-stopped
+    environment:
+      CAMERAS_DB: /data/cameras.db
+    volumes:
+      - ./data:/data:ro
+    ports:
+      - "127.0.0.1:8000:8000"
