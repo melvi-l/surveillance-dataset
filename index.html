@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Surveillance Dataset</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" >
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.1.0/dist/MarkerCluster.css" >
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.1.0/dist/MarkerCluster.Default.css" >
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.1.0/dist/leaflet.markercluster.js"></script>
+
+    <style>
+        html,
+        body,
+        #map {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+        }
+        #topbar {
+            position: absolute;
+            z-index: 1000;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+
+            display: flex;
+            gap: 8px;
+            align-items: center;
+
+            padding: 8px;
+
+            background: white;
+            border-radius: 6px;
+
+            box-shadow: 0 2px 8px rgb(0 0 0 / 20%);
+        }
+    </style>
+</head>
+
+<body>
+    <div id="topbar">
+        <select id="operator-type">
+            <option value="">All operators</option>
+            <option value="public">Public</option>
+            <option value="private">Private</option>
+        </select>
+
+        <input
+            id="zone"
+            type="text"
+            placeholder="Zone"
+        >
+
+        <span id="status"></span>
+    </div>
+    <div id="map"></div>
+    <script>
+        const operatorTypeInput =
+            document.getElementById("operator-type");
+
+        const zoneInput =
+            document.getElementById("zone");
+
+        const status =
+            document.getElementById("status");
+
+        const map = L.map("map", { preferCanvas: true }).setView([46.549999, 2.350000], 5);
+
+        L.tileLayer(
+            "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+            {
+                maxZoom: 19,
+                attribution: "&copy; OpenStreetMap contributors"
+            }
+        ).addTo(map);
+
+        const cameraLayer = L.markerClusterGroup({
+            maxClusterRadius: 60,
+            disableClusteringAtZoom: 17,
+            chunkedLoading: true,
+            removeOutsideVisibleBounds: true
+        });
+
+        map.addLayer(cameraLayer);
+
+        function createCameraMarker(feature) {
+            const [lon, lat] = feature.geometry.coordinates;
+            const latlng = [lat, lon];
+
+            const props = feature.properties;
+
+            if (props.operator_type === "private") {
+                return L.circleMarker(latlng, {
+                    radius: 8,
+                    weight: 4,
+                    fillOpacity: 0.8
+                });
+            }
+
+            return L.circleMarker(latlng, {
+                radius: 8,
+                weight: 2,
+                fillOpacity: 0.8,
+                color: "#d16256"
+            });
+        }
+
+        function displayCameras(geojson) {
+            cameraLayer.clearLayers();
+
+            const markers = geojson.features.map(feature => {
+                const marker = createCameraMarker(feature);
+
+                marker.bindPopup(() => {
+                    const props = feature.properties;
+
+                    const element = document.createElement("div");
+
+                    const title = document.createElement("strong");
+                    title.textContent =
+                        props.title ?? `Camera ${props.source_id}`;
+
+                    const details = document.createElement("div");
+                    const zone = (props.zone != null)
+                        ? props.zone.charAt(0).toUpperCase() + props.zone.slice(1)
+                        : null
+                    details.textContent =
+                        `${props.operator_type ?? "unknown"} - ${(zone ?? "unknown")}`;
+
+                    element.append(title, details);
+                    return element;
+                });
+
+                return marker;
+            });
+
+            cameraLayer.addLayers(markers);
+        }
+
+        let currentRequest = null;
+
+
+        function buildApiUrl() {
+            const bounds = map.getBounds();
+
+            const params = new URLSearchParams({
+                west: bounds.getWest(),
+                south: bounds.getSouth(),
+                east: bounds.getEast(),
+                north: bounds.getNorth(),
+                limit: 5000
+            });
+
+            const operatorType =
+                operatorTypeInput.value;
+
+            const zone =
+                zoneInput.value.trim();
+
+            if (operatorType) {
+                params.set(
+                    "operator_type",
+                    operatorType
+                );
+            }
+
+            if (zone) {
+                params.set(
+                    "zone",
+                    zone
+                );
+            }
+
+            return `http://127.0.0.1:8000/api/cameras?${params}`;
+        }
+
+
+        async function loadCameras() {
+            if (currentRequest) {
+                currentRequest.abort();
+            }
+
+            currentRequest =
+                new AbortController();
+
+            status.textContent = "Loading...";
+
+            try {
+                const response = await fetch(
+                    buildApiUrl(),
+                    {
+                        signal:
+                            currentRequest.signal
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error(
+                        `HTTP ${response.status}`
+                    );
+                }
+
+                const geojson =
+                    await response.json();
+
+                displayCameras(geojson);
+
+                    status.textContent =
+                    `${geojson.features.length} camera(s)`;
+
+            } catch (error) {
+                if (error.name === "AbortError") {
+                    return;
+                }
+
+                console.error(error);
+
+                status.textContent =
+                    "API error";
+            }
+        }
+
+
+        map.on(
+            "moveend",
+            loadCameras
+        );
+
+        operatorTypeInput.addEventListener(
+            "change",
+            loadCameras
+        );
+
+        zoneInput.addEventListener(
+            "change",
+            loadCameras
+        );
+
+        loadCameras();
+    </script>
+</body>
+</html>
